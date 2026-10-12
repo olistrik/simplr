@@ -82,7 +82,7 @@ gitlab_token=...
 
 ```
 cargo run --release            # the TUI
-cargo run --release -- ask "..."   # one question, answered in the terminal
+cargo run --release -- ask "..."   # one chat turn without the TUI (for debugging)
 cargo run --release -- whoami      # which Simplicate employee you are
 cargo run --release -- day [YYYY-MM-DD]   # print a day's hours
 ```
@@ -91,7 +91,7 @@ Timeline keys: `h`/`l` previous/next day, `H`/`L` previous/next week, `t`
 today, `j`/`k` select an entry, `d` propose deleting it, `y`/`n` apply or
 discard a proposal, `i` or `Enter` to chat, `q` to quit.
 
-Chat commands: `/clear`, `/model [name]`, `/submit [yes]`.
+Chat commands: `/clear`, `/model [name]`, `/submit [yes]` (submit the week; it warns first if you are under `week_hours`).
 
 ## Development
 
