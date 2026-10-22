@@ -367,6 +367,7 @@ pub fn hour_json(h: &Hour) -> Value {
         "hour_type": h.hour_type.label,
         "note": h.note,
         "locked": h.locked,
+        "rejected": h.rejected(),
     })
 }
 

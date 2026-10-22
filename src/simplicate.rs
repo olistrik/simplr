@@ -52,9 +52,18 @@ pub struct Hour {
     pub note: Option<String>,
     #[serde(default)]
     pub locked: bool,
+    /// Approval state, e.g. "to_forward", "supervisor_approved" or
+    /// "supervisor_rejected". `hours/submission` keeps calling a rejected day
+    /// "submitted", so this is the only place a rejection shows up.
+    #[serde(default)]
+    pub status: String,
 }
 
 impl Hour {
+    pub fn rejected(&self) -> bool {
+        self.status.ends_with("_rejected")
+    }
+
     pub fn start(&self) -> Option<NaiveDateTime> {
         NaiveDateTime::parse_from_str(&self.start_date, "%Y-%m-%d %H:%M:%S").ok()
     }

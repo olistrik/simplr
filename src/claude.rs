@@ -1,6 +1,7 @@
 //! A long-lived headless `claude` session speaking stream-json on stdio, the
-//! same protocol the Agent SDKs use. It runs with no built-in tools, no user
-//! settings, and only simplr's MCP server.
+//! same protocol the Agent SDKs use. It runs with no user settings, only
+//! simplr's MCP server, and one built-in tool: `SendMessage`, so other Claude
+//! sessions on this machine can ask it things (it shows up as `simplr`).
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -26,6 +27,13 @@ pub enum ClaudeEvent {
     TurnDone {
         cost_usd: f64,
         error: Option<String>,
+    },
+    /// Predicted next user prompt, offered after a turn.
+    Suggestion(String),
+    /// Another Claude session messaged this one; a turn answering it follows.
+    PeerMessage {
+        from: String,
+        text: String,
     },
     /// Reply to `set_model`, the only control request we send.
     ModelSet {
@@ -67,11 +75,16 @@ impl Claude {
                 "stream-json",
                 "--verbose",
                 "--include-partial-messages",
+                "--prompt-suggestions",
+                // Echoes user messages, which is how peer messages show up.
+                "--replay-user-messages",
+                "--name",
+                "simplr",
                 "--tools",
-                "",
+                "SendMessage",
                 "--strict-mcp-config",
                 "--allowedTools",
-                "mcp__simplr",
+                "mcp__simplr,SendMessage",
                 "--setting-sources",
                 "",
                 "--no-session-persistence",
@@ -188,6 +201,12 @@ fn parse(v: &Value) -> Vec<ClaudeEvent> {
                 }
             })
             .collect(),
+        // Our own messages and tool results are echoed too; only peer messages matter.
+        Some("user") => v["message"]["content"].as_str().map(peer_messages).unwrap_or_default(),
+        Some("prompt_suggestion") => v["suggestion"]
+            .as_str()
+            .map(|s| vec![ClaudeEvent::Suggestion(s.trim().to_string())])
+            .unwrap_or_default(),
         Some("control_response") => vec![ClaudeEvent::ModelSet {
             error: (v["response"]["subtype"] != "success")
                 .then(|| v["response"]["error"].as_str().unwrap_or("failed").to_string()),
@@ -197,5 +216,49 @@ fn parse(v: &Value) -> Vec<ClaudeEvent> {
             error: (v["is_error"] == true).then(|| v["result"].as_str().unwrap_or("error").to_string()),
         }],
         _ => vec![],
+    }
+}
+
+/// Pulls `<cross-session-message from-name="..">text</cross-session-message>`
+/// blocks out of a user message the CLI injected for a peer.
+fn peer_messages(content: &str) -> Vec<ClaudeEvent> {
+    let mut out = vec![];
+    let mut rest = content;
+    while let Some(start) = rest.find("<cross-session-message ") {
+        rest = &rest[start..];
+        let (Some(open_end), Some(close)) = (rest.find('>'), rest.find("</cross-session-message>")) else {
+            break;
+        };
+        let tag = &rest[..open_end];
+        let from = tag
+            .split_once("from-name=\"")
+            .and_then(|(_, r)| r.split_once('"'))
+            .map_or("another session", |(name, _)| name);
+        out.push(ClaudeEvent::PeerMessage {
+            from: from.to_string(),
+            text: rest[open_end + 1..close].trim().to_string(),
+        });
+        rest = &rest[close..];
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_peer_message() {
+        let v = json!({ "type": "user", "message": { "role": "user", "content":
+            "Another Claude session sent a message:\n<cross-session-message from=\"uds:/run/x.sock\" from-name=\"simplr-51\" from-mode=\"prompting\">\nWhat is SUB-12 about?\n</cross-session-message>\n\nThis came from another Claude session." } });
+        let evs = parse(&v);
+        assert!(matches!(&evs[..], [ClaudeEvent::PeerMessage { from, text }]
+            if from == "simplr-51" && text == "What is SUB-12 about?"));
+    }
+
+    #[test]
+    fn ignores_own_messages() {
+        let v = json!({ "type": "user", "message": { "role": "user", "content": "[simplr context]\nhi" } });
+        assert!(parse(&v).is_empty());
     }
 }

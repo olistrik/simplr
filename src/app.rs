@@ -158,7 +158,7 @@ pub struct App {
     plane_cache: Option<Arc<PlaneCache>>,
     gitlab: Option<Arc<GitLab>>,
     tx: mpsc::UnboundedSender<AppEvent>,
-    model: String,
+    pub model: String,
     system_prompt: String,
     socket: PathBuf,
     claude: Option<Claude>,
@@ -212,6 +212,8 @@ pub struct App {
     pub cursor: usize,
     pub busy: bool,
     pub claude_model: Option<String>,
+    /// Claude's guess at the next prompt, shown as the placeholder; Right accepts it.
+    pub suggestion: Option<String>,
     /// Counts `claude` processes started; events from older ones are dropped.
     session: u64,
     /// A `/model` switch waiting for the CLI's answer.
@@ -319,6 +321,7 @@ impl App {
             cursor: 0,
             busy: false,
             claude_model: None,
+            suggestion: None,
             session: 0,
             pending_model: None,
             cost_usd: 0.0,
@@ -395,6 +398,12 @@ impl App {
         (!days.is_empty()).then(|| days.iter().flat_map(|hs| hs.iter()).map(|h| h.hours).sum())
     }
 
+    /// Whether any of `d`'s hours came back rejected. Such a day still counts
+    /// as submitted in Simplicate, but needs fixing and submitting again.
+    pub fn day_rejected(&self, d: NaiveDate) -> bool {
+        self.hours.get(&d).is_some_and(|hs| hs.iter().any(Hour::rejected))
+    }
+
     pub fn week_hours(&self) -> f64 {
         self.api.week_hours()
     }
@@ -439,9 +448,15 @@ impl App {
         if self.proposal.is_some() {
             warnings.push("there's a proposal you haven't applied or discarded".to_string());
         }
-        let done = (0..7)
-            .filter(|i| self.submitted.contains(&(mon + Duration::days(*i))))
+        let days: Vec<NaiveDate> = (0..7).map(|i| mon + Duration::days(i)).collect();
+        let rejected = days.iter().filter(|d| self.day_rejected(**d)).count();
+        let done = days
+            .iter()
+            .filter(|d| self.submitted.contains(d) && !self.day_rejected(**d))
             .count();
+        if rejected > 0 {
+            warnings.push(format!("{rejected} of its days were rejected; this resubmits them"));
+        }
         if done > 0 {
             warnings.push(format!("{done} of its days are already submitted"));
         }
@@ -715,6 +730,7 @@ impl App {
         }
         let msg = format!("{}\n{text}", self.context_block());
         self.pending_notes.clear();
+        self.suggestion = None;
         self.input.clear();
         self.cursor = 0;
         self.push(Role::User, text);
@@ -975,6 +991,13 @@ impl App {
     fn on_claude(&mut self, ev: ClaudeEvent) {
         match ev {
             ClaudeEvent::Ready { model } => self.claude_model = Some(model),
+            ClaudeEvent::Suggestion(s) => self.suggestion = (!s.is_empty()).then_some(s),
+            // A turn we didn't start; busy keeps Oli's next message from interleaving.
+            ClaudeEvent::PeerMessage { from, text } => {
+                self.push(Role::Info, format!("{from} asks: {text}"));
+                self.busy = true;
+                self.new_assistant_msg = true;
+            }
             ClaudeEvent::MessageStart => self.new_assistant_msg = true,
             ClaudeEvent::TextDelta(t) => {
                 if self.new_assistant_msg || self.chat.last().is_none_or(|m| m.role != Role::Assistant) {
@@ -1516,6 +1539,10 @@ impl App {
                 self.input.remove(i);
             }
             KeyCode::Left => self.cursor = self.cursor.saturating_sub(1),
+            KeyCode::Right if self.input.is_empty() && self.suggestion.is_some() => {
+                self.input = self.suggestion.clone().unwrap();
+                self.cursor = self.input.chars().count();
+            }
             KeyCode::Right => self.cursor = (self.cursor + 1).min(len),
             KeyCode::Home => self.cursor = 0,
             KeyCode::End => self.cursor = len,

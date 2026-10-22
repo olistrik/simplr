@@ -338,8 +338,10 @@ fn draw_week(f: &mut Frame, app: &App, area: Rect) {
     let cols = Layout::horizontal([Constraint::Ratio(1, 7); 7]).split(days);
     pane(app, area);
     // Only the week has a target; days just show what's there.
+    let week_rejected = (0..7).any(|i| app.day_rejected(mon + Duration::days(i)));
     let (week_txt, week_color) = match app.week_total(mon) {
         None => ("·".to_string(), Color::DarkGray),
+        Some(t) if week_rejected => (format!("{t:.2}h ✗"), Color::Red),
         Some(t) if app.under_target(t) => (format!("{t:.2}h"), Color::Yellow),
         Some(t) => (format!("{t:.2}h"), Color::Green),
     };
@@ -358,6 +360,7 @@ fn draw_week(f: &mut Frame, app: &App, area: Rect) {
         let (hours_txt, color) = match total {
             None => ("·".to_string(), Color::DarkGray),
             Some(0.0) => ("-".to_string(), Color::DarkGray),
+            Some(t) if app.day_rejected(d) => (format!("{t:.2}h ✗"), Color::Red),
             Some(t) if app.submitted.contains(&d) => (format!("{t:.2}h ✓"), Color::Green),
             Some(t) => (format!("{t:.2}h"), Color::Reset),
         };
@@ -452,7 +455,11 @@ fn items_for(app: &App, day: NaiveDate) -> Vec<Item> {
         items.push(Item {
             start,
             end: start + h.minutes(),
-            title: h.projectservice.name.clone(),
+            title: if h.rejected() {
+                format!("{} (rejected)", h.projectservice.name)
+            } else {
+                h.projectservice.name.clone()
+            },
             note: h.note.clone().unwrap_or_default(),
             color: service_color(&h.projectservice.name),
             kind,
@@ -886,7 +893,8 @@ fn draw_chat(f: &mut Frame, app: &App, area: Rect) {
     } else {
         String::new()
     };
-    let model = app.claude_model.as_deref().unwrap_or("starting...");
+    // `init` only arrives with the first message, so until then show the configured model.
+    let model = app.claude_model.as_deref().unwrap_or(&app.model);
     let mut block = Block::default()
         .borders(Borders::ALL)
         .title(format!(" Claude · {model}{busy} "));
@@ -957,7 +965,8 @@ fn draw_chat(f: &mut Frame, app: &App, area: Rect) {
     let visible: String = chars[start..].iter().take(avail).collect();
     let placeholder = app.input.is_empty() && app.focus == Focus::Chat;
     let text = if placeholder {
-        Line::from(vec!["› ".cyan(), "what did you work on?".dark_gray()])
+        let hint = app.suggestion.as_deref().unwrap_or("what did you work on?");
+        Line::from(vec!["› ".cyan(), Span::styled(fit(hint, avail), Style::default().fg(Color::DarkGray))])
     } else {
         Line::from(vec!["› ".cyan(), Span::raw(visible)])
     };

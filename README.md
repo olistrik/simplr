@@ -37,6 +37,13 @@ Plane allows one request per second per API key, and simplr paces itself to
 stay under that. Tickets are cached in `~/.cache/simplr/plane.redb` and synced
 incrementally.
 
+### Other Claude sessions
+
+While simplr runs, its Claude session is listed as `simplr` to your other
+Claude Code sessions on the same machine, so they can ask it about tickets
+(`SendMessage` to `simplr`). Their questions and its lookups show up in the
+chat. It only answers questions; changes still have to come from you.
+
 ## Requirements
 
 - Rust (edition 2024) and a `claude` CLI on your `PATH`
