@@ -64,6 +64,10 @@ impl Hour {
         self.status.ends_with("_rejected")
     }
 
+    pub fn approved(&self) -> bool {
+        self.status == "approved" || self.status.ends_with("_approved")
+    }
+
     pub fn start(&self) -> Option<NaiveDateTime> {
         NaiveDateTime::parse_from_str(&self.start_date, "%Y-%m-%d %H:%M:%S").ok()
     }

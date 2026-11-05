@@ -3,7 +3,7 @@
 //! lanes. Entry edges snap to the nearest line, and the grid only stretches
 //! where an entry wouldn't otherwise get two lines (see `TimeScale`).
 
-use chrono::{Duration, Local, NaiveDate, NaiveDateTime, Timelike};
+use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, Timelike};
 use ratatui::Frame;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
@@ -301,6 +301,7 @@ fn draw_mrs(f: &mut Frame, app: &App, area: Rect) {
                         gitlab::Role::Author => "●",
                         gitlab::Role::Assignee => "◆",
                         gitlab::Role::Reviewer => "◇",
+                        gitlab::Role::Other => "·",
                     };
                     let mut spans = vec![
                         Span::styled(format!(" {mark} "), Style::default().fg(Color::Cyan)),
@@ -334,7 +335,7 @@ fn draw_mrs(f: &mut Frame, app: &App, area: Rect) {
 
 fn draw_week(f: &mut Frame, app: &App, area: Rect) {
     let mon = monday_of(app.day);
-    let [days, week] = Layout::horizontal([Constraint::Min(0), Constraint::Length(10)]).areas(area);
+    let [days, week] = Layout::horizontal([Constraint::Min(0), Constraint::Length(22)]).areas(area);
     let cols = Layout::horizontal([Constraint::Ratio(1, 7); 7]).split(days);
     pane(app, area);
     // Only the week has a target; days just show what's there.
@@ -345,10 +346,20 @@ fn draw_week(f: &mut Frame, app: &App, area: Rect) {
         Some(t) if app.under_target(t) => (format!("{t:.2}h"), Color::Yellow),
         Some(t) => (format!("{t:.2}h"), Color::Green),
     };
+    let mut total_line = vec![Span::styled(week_txt, Style::default().fg(week_color))];
+    if let Some((avg, n)) = app.avg_week_hours() {
+        total_line.push(Span::styled(
+            format!(" · avg {avg:.1}h/{n}w"),
+            Style::default().fg(Color::DarkGray),
+        ));
+    }
     f.render_widget(
         Paragraph::new(vec![
-            Line::from(Span::styled("Week", Style::default().bold())),
-            Line::from(Span::styled(week_txt, Style::default().fg(week_color))),
+            Line::from(Span::styled(
+                format!("Week {}", mon.iso_week().week()),
+                Style::default().bold(),
+            )),
+            Line::from(total_line),
         ])
         .centered(),
         week,
@@ -361,7 +372,10 @@ fn draw_week(f: &mut Frame, app: &App, area: Rect) {
             None => ("·".to_string(), Color::DarkGray),
             Some(0.0) => ("-".to_string(), Color::DarkGray),
             Some(t) if app.day_rejected(d) => (format!("{t:.2}h ✗"), Color::Red),
-            Some(t) if app.submitted.contains(&d) => (format!("{t:.2}h ✓"), Color::Green),
+            Some(t) if app.submitted.contains(&d) && app.day_approved(d) => {
+                (format!("{t:.2}h ✓"), Color::Green)
+            }
+            Some(t) if app.submitted.contains(&d) => (format!("{t:.2}h …"), Color::Yellow),
             Some(t) => (format!("{t:.2}h"), Color::Reset),
         };
         let mut label = Style::default().bold();

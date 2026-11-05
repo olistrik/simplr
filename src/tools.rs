@@ -46,12 +46,13 @@ pub fn definitions() -> Value {
                     "query": { "type": "string" },
                     "mine": { "type": "boolean", "description": "Only tickets assigned to Oli (default true)" },
                     "include_done": { "type": "boolean", "description": "Include completed/cancelled (default false)" },
+                    "search_all": { "type": "boolean", "description": "Search every ticket in Plane (any state, anyone's, however old) instead of the synced ones; mine/include_done are ignored. Gives only key and title; use get_ticket for the rest. Needs a query." },
                 },
             },
         },
         {
             "name": "get_ticket",
-            "description": "One Plane ticket by key (e.g. VIT-342): title, state, project and description.",
+            "description": "Any one Plane ticket by key (e.g. VIT-342), whatever its state or age: title, state, project and description.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "key": { "type": "string" } },
@@ -122,10 +123,22 @@ pub fn definitions() -> Value {
         },
         {
             "name": "find_mrs",
-            "description": "Oli's open GitLab merge requests (authored, assigned or reviewing), as shown in the MRs pane, most recently updated first. Words in the query must all appear in the reference, title or branch; an empty query lists them all.",
+            "description": "Oli's GitLab merge requests (authored, assigned or reviewing), most recently updated first. By default the open ones, as shown in the MRs pane; `state` also reaches merged and closed ones (up to 50 per role, fetched from GitLab). Words in the query must all appear in the reference, title or branch; an empty query lists them all. For an MR that isn't Oli's, use get_mr.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "query": { "type": "string" } },
+                "properties": {
+                    "query": { "type": "string" },
+                    "state": { "type": "string", "enum": ["opened", "merged", "closed", "all"], "description": "Default opened" },
+                },
+            },
+        },
+        {
+            "name": "get_mr",
+            "description": "Any one GitLab merge request, whatever its state or author: title, branch, state, merge status and description. Give it as vitaal/backend!42 or its URL.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "mr": { "type": "string", "description": "e.g. vitaal/backend!42, or a merge request URL" } },
+                "required": ["mr"],
             },
         },
         {
@@ -176,9 +189,9 @@ pub fn definitions() -> Value {
                                 "start": time,
                                 "end": time,
                                 "assignment_id": { "type": "string", "description": "create: book on this assignment; project/service/type ids may then be left out" },
-                                "project_id": { "type": "string", "description": "create" },
-                                "projectservice_id": { "type": "string", "description": "create" },
-                                "type_id": { "type": "string", "description": "create: hour type id" },
+                                "project_id": { "type": "string", "description": "create: copied exactly, including the `project:` prefix" },
+                                "projectservice_id": { "type": "string", "description": "create: copied exactly as known_targets or my_assignments give it" },
+                                "type_id": { "type": "string", "description": "create: hour type id, copied exactly, including the `hourstype:` prefix" },
                                 "service_name": { "type": "string", "description": "create: service name, shown on the timeline" },
                                 "note": { "type": "string" },
                             },
@@ -220,6 +233,19 @@ fn str_arg<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
 
 fn parse_time(s: &str) -> Result<NaiveTime> {
     NaiveTime::parse_from_str(s, "%H:%M").with_context(|| format!("bad time {s:?}, want HH:MM"))
+}
+
+/// Project and hour type ids look like `project:00d04b...` (32 hex digits);
+/// Claude sometimes drops the prefix, which Simplicate then rejects. Puts it
+/// back on a bare 32-hex id and leaves anything else alone. (Service ids come
+/// in other shapes, so they are never touched.)
+fn with_prefix(id: &str, prefix: &str) -> String {
+    let id = id.trim();
+    if id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()) {
+        format!("{prefix}:{id}")
+    } else {
+        id.to_string()
+    }
 }
 
 fn parse_date(s: &str) -> Result<NaiveDate> {
@@ -284,7 +310,9 @@ pub fn parse_proposal(
                             )
                         }
                         None => {
-                            let (p, s, t) = (need("project_id")?, need("projectservice_id")?, need("type_id")?);
+                            let p = with_prefix(&need("project_id")?, "project");
+                            let s = need("projectservice_id")?;
+                            let t = with_prefix(&need("type_id")?, "hourstype");
                             // Book through the matching assignment, as picking it in Simplicate would.
                             let aid = assignment_for(assignments, &p, &s, &t, date).map(|a| a.id.clone());
                             let name = str_arg(c, "service_name").unwrap_or("?").to_string();
@@ -448,4 +476,18 @@ pub fn parse_new_ticket(args: &Value, projects: &HashMap<String, Project>) -> Re
             remove_modules: Vec::new(),
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restores_dropped_id_prefixes() {
+        let hex = "00d04b49abc7c2c04c13c77ab857ae53";
+        assert_eq!(with_prefix(hex, "project"), format!("project:{hex}"));
+        assert_eq!(with_prefix(&format!(" project:{hex} "), "project"), format!("project:{hex}"));
+        let uuid = "01a01f6d-a5ed-73a2-9685-19349d5fe73e";
+        assert_eq!(with_prefix(uuid, "project"), uuid);
+    }
 }

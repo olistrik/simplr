@@ -255,6 +255,9 @@ pub struct App {
 
 const WELCOME: &str = "Tell me what you did, e.g. \"log the rest of today on VIT-339\". Tab switches panes; /clear starts over, /model switches model, /submit submits the week.";
 
+/// How many weeks back the average weekly hours looks.
+const AVG_WEEKS: i64 = 12;
+
 pub fn monday_of(d: NaiveDate) -> NaiveDate {
     d - Duration::days(d.weekday().num_days_from_monday() as i64)
 }
@@ -375,6 +378,38 @@ impl App {
         });
     }
 
+    /// Loads the weeks the average covers, in one request each for hours and submissions.
+    fn fetch_history(&mut self) {
+        let from = monday_of(self.today) - Duration::weeks(AVG_WEEKS);
+        let to = monday_of(self.today) + Duration::days(6);
+        self.fetch(from, to);
+        let api = self.api.clone();
+        let tx = self.tx.clone();
+        tokio::spawn(async move {
+            let result = api.submitted_days(from, to).await;
+            let _ = tx.send(AppEvent::Submissions { from, to, result });
+        });
+    }
+
+    /// Average hours per week over the last `AVG_WEEKS` weeks that were
+    /// submitted (pending or approved), with how many weeks that was. A week
+    /// counts once every day with hours in it is submitted.
+    pub fn avg_week_hours(&self) -> Option<(f64, usize)> {
+        let this = monday_of(self.today);
+        let totals: Vec<f64> = (0..=AVG_WEEKS)
+            .map(|i| this - Duration::weeks(i))
+            .filter_map(|mon| {
+                let days: Vec<NaiveDate> = (0..7)
+                    .map(|i| mon + Duration::days(i))
+                    .filter(|d| self.hours.get(d).is_some_and(|hs| hs.iter().any(|h| h.hours > 0.0)))
+                    .collect();
+                let submitted = !days.is_empty() && days.iter().all(|d| self.submitted.contains(d));
+                submitted.then(|| self.week_total(mon)).flatten()
+            })
+            .collect();
+        (!totals.is_empty()).then(|| (totals.iter().sum::<f64>() / totals.len() as f64, totals.len()))
+    }
+
     fn fetch_week(&mut self, day: NaiveDate) {
         let (mon, sun) = (monday_of(day), monday_of(day) + Duration::days(6));
         self.fetch(mon, sun);
@@ -402,6 +437,11 @@ impl App {
     /// as submitted in Simplicate, but needs fixing and submitting again.
     pub fn day_rejected(&self, d: NaiveDate) -> bool {
         self.hours.get(&d).is_some_and(|hs| hs.iter().any(Hour::rejected))
+    }
+
+    /// Whether every one of `d`'s hours has been approved.
+    pub fn day_approved(&self, d: NaiveDate) -> bool {
+        self.hours.get(&d).is_some_and(|hs| !hs.is_empty() && hs.iter().all(Hour::approved))
     }
 
     pub fn week_hours(&self) -> f64 {
@@ -1276,6 +1316,17 @@ impl App {
                     let query = args["query"].as_str().unwrap_or("");
                     let mine = args["mine"].as_bool().unwrap_or(true);
                     let include_done = args["include_done"].as_bool().unwrap_or(false);
+                    if args["search_all"].as_bool().unwrap_or(false) {
+                        let plane = self.plane.clone().unwrap();
+                        let query = query.to_string();
+                        tokio::spawn(async move {
+                            let r = plane.search_tickets(&query).await.map(|tickets| {
+                                json!({ "searched": "all of Plane", "tickets": tickets }).to_string()
+                            });
+                            let _ = reply.send(r);
+                        });
+                        return;
+                    }
                     let hits: Vec<Value> = data
                         .tickets
                         .iter()
@@ -1292,7 +1343,40 @@ impl App {
                     .to_string()));
                 }
             }
-            "find_mrs" | "update_mr" => {
+            "find_mrs" | "get_mr" | "update_mr" => {
+                let state = args["state"].as_str().unwrap_or("opened").to_string();
+                if name == "get_mr" || (name == "find_mrs" && state != "opened") {
+                    let Some(gl) = self.gitlab.clone() else {
+                        let _ = reply.send(Err(anyhow!(
+                            "GitLab isn't set up: add gitlab_token=... to ~/.config/simplr/credentials"
+                        )));
+                        return;
+                    };
+                    let known = match &self.mrs {
+                        Some(Ok(m)) => m.clone(),
+                        _ => Vec::new(),
+                    };
+                    let query = args["query"].as_str().unwrap_or("").to_string();
+                    let want = args["mr"].as_str().unwrap_or("").to_string();
+                    let get = name == "get_mr";
+                    tokio::spawn(async move {
+                        let r = if get {
+                            gl.merge_request(&want, &known).await.map(|(mr, desc)| {
+                                let mut out = mr.to_json();
+                                out["description"] = json!(desc);
+                                out["url"] = json!(mr.web_url);
+                                out.to_string()
+                            })
+                        } else {
+                            gl.merge_requests(&state).await.map(|mrs| {
+                                let hits: Vec<Value> = mrs.iter().filter(|m| m.matches(&query)).map(|m| m.to_json()).collect();
+                                Value::Array(hits).to_string()
+                            })
+                        };
+                        let _ = reply.send(r);
+                    });
+                    return;
+                }
                 let mrs = match (&self.gitlab, &self.mrs) {
                     (None, _) => Err(anyhow!(
                         "GitLab isn't set up: add gitlab_token=... to ~/.config/simplr/credentials"
@@ -1753,12 +1837,13 @@ pub async fn run(api: Simplicate, plane: Option<Plane>, gitlab: Option<GitLab>, 
         tx.clone(),
     );
     app.ensure_loaded();
+    app.fetch_history();
     app.fetch_lookups();
     if let Err(e) = app.start_claude() {
         app.push(Role::Error, format!("{e:#}"));
     }
 
-    let term_tx = tx.clone();
+let term_tx = tx.clone();
     tokio::spawn(async move {
         let mut events = EventStream::new();
         while let Some(Ok(ev)) = events.next().await {

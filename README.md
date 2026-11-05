@@ -26,6 +26,8 @@ Claude can search and read tickets and create or update them: title, state,
 assignees, priority, cycle and modules.
 
 - `find_tickets`, `get_ticket`, `create_ticket`, `update_ticket`
+  `get_ticket` reads any ticket by key; `find_tickets` with `search_all` searches
+  every ticket in Plane (any state), not just the synced ones.
 - `list_cycles` shows a project's cycles (sprints) and the tickets in each.
   `update_ticket` takes a `cycle`: a name, `current`, `next`, or `none`.
 - `list_modules` shows a project's modules and the tickets in each. A ticket
@@ -36,6 +38,13 @@ assignees, priority, cycle and modules.
 Plane allows one request per second per API key, and simplr paces itself to
 stay under that. Tickets are cached in `~/.cache/simplr/plane.redb` and synced
 incrementally.
+
+### GitLab tools
+
+`find_mrs` lists your open merge requests (the MRs pane), or merged/closed/all
+with `state`. `get_mr` reads any merge request by `path!iid` or URL. `update_mr`
+renames one of yours. None of this changes what the pane shows.
+
 
 ### Other Claude sessions
 

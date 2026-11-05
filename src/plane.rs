@@ -433,6 +433,31 @@ impl Plane {
         Ok((t, s(&v["description_stripped"])))
     }
 
+    /// Any work item in the workspace by words in its title or key, whatever
+    /// its state or assignee, straight from Plane (the local sync only has
+    /// recent tickets). Plane's search gives no state; `get_ticket` has it.
+    pub async fn search_tickets(&self, query: &str) -> Result<Vec<Value>> {
+        if query.trim().is_empty() {
+            bail!("search_all needs a query");
+        }
+        let url = reqwest::Url::parse_with_params("http://x/", [("search", query.trim())])?;
+        let v = self
+            .get(&self.ws(&format!("work-items/search/?{}", url.query().unwrap_or(""))))
+            .await?;
+        Ok(v["issues"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .take(30)
+            .map(|i| {
+                json!({
+                    "key": format!("{}-{}", s(&i["project__identifier"]), i["sequence_id"]),
+                    "title": s(&i["name"]),
+                })
+            })
+            .collect())
+    }
+
     /// A project's cycles, oldest first.
     pub async fn cycles(&self, project_id: &str) -> Result<Vec<Cycle>> {
         let v = self
