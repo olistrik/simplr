@@ -335,7 +335,7 @@ fn draw_mrs(f: &mut Frame, app: &App, area: Rect) {
 
 fn draw_week(f: &mut Frame, app: &App, area: Rect) {
     let mon = monday_of(app.day);
-    let [days, week] = Layout::horizontal([Constraint::Min(0), Constraint::Length(22)]).areas(area);
+    let [days, week] = Layout::horizontal([Constraint::Min(0), Constraint::Length(26)]).areas(area);
     let cols = Layout::horizontal([Constraint::Ratio(1, 7); 7]).split(days);
     pane(app, area);
     // Only the week has a target; days just show what's there.
@@ -353,12 +353,23 @@ fn draw_week(f: &mut Frame, app: &App, area: Rect) {
             Style::default().fg(Color::DarkGray),
         ));
     }
+    let mut title_line = vec![Span::styled(
+        format!("Week {}", mon.iso_week().week()),
+        Style::default().bold(),
+    )];
+    // What today has to total for the average to come out on target; only
+    // meaningful while looking at the current week.
+    if mon == monday_of(app.today)
+        && let Some(need) = app.today_for_target_avg()
+    {
+        title_line.push(Span::styled(
+            format!(" · today → {need:.1}h"),
+            Style::default().fg(Color::DarkGray),
+        ));
+    }
     f.render_widget(
         Paragraph::new(vec![
-            Line::from(Span::styled(
-                format!("Week {}", mon.iso_week().week()),
-                Style::default().bold(),
-            )),
+            Line::from(title_line),
             Line::from(total_line),
         ])
         .centered(),

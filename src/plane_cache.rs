@@ -34,6 +34,13 @@ const SYNC_PAGE_SIZE: u32 = 20;
 /// pages gives up and does a full load instead (about as many requests).
 const SYNC_PAGES: u32 = 6;
 const FULL_SYNC_AFTER: Duration = Duration::days(7);
+/// The stored watermark trails the newest `updated_at` actually seen by this
+/// much, so every sync re-scans a short trailing window. Plane's listing is
+/// paged by offset over a list that keeps reordering under heavy churn, which
+/// can silently skip a ticket caught mid-shift between two page fetches; this
+/// doesn't make that airtight (Plane has no server-side time filter to do
+/// that), but it narrows the window in which a ticket can be missed for good.
+const SYNC_OVERLAP: Duration = Duration::minutes(5);
 
 /// What simplr keeps from Plane: who Oli is there, project keys, tickets.
 pub struct PlaneData {
@@ -80,6 +87,12 @@ fn sort(tickets: &mut [Ticket]) {
     tickets.sort_by_cached_key(|t| std::cmp::Reverse(plane::timestamp(&t.updated_at)));
 }
 
+/// `updated_at`, trailing by `SYNC_OVERLAP` so the next sync re-scans a short
+/// window instead of resuming exactly where this one left off.
+fn overlapped(updated_at: &str) -> Option<String> {
+    plane::timestamp(updated_at).map(|t| (t - SYNC_OVERLAP).to_rfc3339())
+}
+
 /// The later of two RFC 3339 timestamps (as Plane writes them).
 fn later(a: Option<String>, b: Option<&str>) -> Option<String> {
     match (a, b) {
@@ -98,7 +111,7 @@ pub async fn full(plane: &Plane) -> Result<PlaneData> {
     Ok(PlaneData {
         me,
         projects: Arc::new(projects),
-        watermark: tickets.first().map(|t| t.updated_at.clone()),
+        watermark: tickets.first().and_then(|t| overlapped(&t.updated_at)),
         tickets,
         full_sync: Utc::now(),
     })
@@ -122,9 +135,10 @@ pub async fn sync(plane: &Plane, watermark: Option<&str>, projects: &Arc<HashMap
     };
     let known = new_projects.as_ref().unwrap_or(projects);
     let tickets: Vec<Ticket> = rows.iter().map(|r| plane::ticket_from(r, known)).collect();
+    let overlap_watermark = tickets.first().and_then(|t| overlapped(&t.updated_at));
     Ok(Synced::Changes(Changes {
         projects: new_projects,
-        watermark: later(Some(since.to_string()), tickets.first().map(|t| t.updated_at.as_str())),
+        watermark: later(Some(since.to_string()), overlap_watermark.as_deref()),
         tickets,
     }))
 }
@@ -298,5 +312,12 @@ mod tests {
             Some("2026-10-02T00:00:01+00:00")
         );
         assert_eq!(later(None, None), None);
+    }
+
+    #[test]
+    fn overlap_trails_the_newest_seen_timestamp() {
+        let w = overlapped("2026-10-02T00:10:00Z").unwrap();
+        let t = plane::timestamp(&w).unwrap();
+        assert_eq!(t, plane::timestamp("2026-10-02T00:05:00Z").unwrap());
     }
 }

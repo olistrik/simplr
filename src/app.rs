@@ -241,6 +241,12 @@ pub struct App {
     pub tracked: Vec<Tracked>,
     /// Keys already asked for individually, so they aren't fetched twice.
     requested_keys: std::collections::HashSet<String>,
+    /// Whether tracked tickets already in the cache have been re-checked
+    /// against Plane this session; re-armed on restart or a full resync, so a
+    /// tracked ticket stuck on stale data (Plane's bulk listing can silently
+    /// skip a changed ticket under heavy churn) gets corrected without
+    /// needing to wait out its 7-day full resync.
+    tracked_revalidated: bool,
     /// `None` until loaded (or forever, without a Plane key).
     pub plane_data: Option<Result<PlaneData, String>>,
     /// A Plane sync is running; `plane_data` may still be the cached copy.
@@ -254,6 +260,23 @@ pub struct App {
 }
 
 const WELCOME: &str = "Tell me what you did, e.g. \"log the rest of today on VIT-339\". Tab switches panes; /clear starts over, /model switches model, /submit submits the week.";
+
+/// A typical working day, used to guess how many days the rest of the week's
+/// hours will be spread over.
+const DAY_HOURS: f64 = 8.0;
+
+/// The hours today needs for the average over `past` weeks plus this one to
+/// equal `target`, given `other_days` already booked this week. What's left
+/// of the week is split evenly over as many typical days as it comes closest
+/// to filling (at most `days_left`, counting today), so a small surplus or
+/// shortfall is shared between them rather than made into a day of its own.
+/// Never negative: an overshoot can't be worked off.
+fn today_for_avg(target: f64, past: &[f64], other_days: f64, days_left: u32) -> f64 {
+    let week_needed = target * (past.len() + 1) as f64 - past.iter().sum::<f64>();
+    let left = (week_needed - other_days).max(0.0);
+    let days = (left / DAY_HOURS).round().clamp(1.0, days_left.max(1) as f64);
+    left / days
+}
 
 /// How many weeks back the average weekly hours looks.
 const AVG_WEEKS: i64 = 12;
@@ -341,6 +364,7 @@ impl App {
             assignments: Vec::new(),
             tracked: Vec::new(),
             requested_keys: Default::default(),
+            tracked_revalidated: false,
             plane_data: None,
             plane_syncing: false,
             mrs: None,
@@ -391,13 +415,14 @@ impl App {
         });
     }
 
-    /// Average hours per week over the last `AVG_WEEKS` weeks that were
-    /// submitted (pending or approved), with how many weeks that was. A week
+    /// Totals of the last `AVG_WEEKS` weeks that were submitted (pending or
+    /// approved), newest first, leaving out the week starting `skip`. A week
     /// counts once every day with hours in it is submitted.
-    pub fn avg_week_hours(&self) -> Option<(f64, usize)> {
+    fn submitted_week_totals(&self, skip: Option<NaiveDate>) -> Vec<f64> {
         let this = monday_of(self.today);
-        let totals: Vec<f64> = (0..=AVG_WEEKS)
+        (0..=AVG_WEEKS)
             .map(|i| this - Duration::weeks(i))
+            .filter(|mon| Some(*mon) != skip)
             .filter_map(|mon| {
                 let days: Vec<NaiveDate> = (0..7)
                     .map(|i| mon + Duration::days(i))
@@ -406,8 +431,30 @@ impl App {
                 let submitted = !days.is_empty() && days.iter().all(|d| self.submitted.contains(d));
                 submitted.then(|| self.week_total(mon)).flatten()
             })
-            .collect();
+            .collect()
+    }
+
+    /// Average hours per week over the submitted weeks, with how many weeks
+    /// that was.
+    pub fn avg_week_hours(&self) -> Option<(f64, usize)> {
+        let totals = self.submitted_week_totals(None);
         (!totals.is_empty()).then(|| (totals.iter().sum::<f64>() / totals.len() as f64, totals.len()))
+    }
+
+    /// How many hours today should total for the average to land exactly on
+    /// the weekly target once this week joins it, taking the week's other days
+    /// as they stand now and spreading the rest over the typical days still
+    /// to come. `None` until the earlier weeks are loaded.
+    pub fn today_for_target_avg(&self) -> Option<f64> {
+        let this = monday_of(self.today);
+        let past = self.submitted_week_totals(Some(this));
+        if past.is_empty() {
+            return None;
+        }
+        let today: f64 = self.day_hours(self.today).iter().map(|h| h.hours).sum();
+        let other_days = self.week_total(this)? - today;
+        let days_left = 7 - self.today.weekday().num_days_from_monday();
+        Some(today_for_avg(self.week_hours(), &past, other_days, days_left))
     }
 
     fn fetch_week(&mut self, day: NaiveDate) {
@@ -597,16 +644,29 @@ impl App {
     /// Tracked tickets not among the recently updated ones (older, or not
     /// assigned to Oli) are fetched by key, sequentially to stay well under
     /// Plane's rate limit. A key that fails (typo in a note) is just skipped.
+    ///
+    /// The first call each session (or after a full resync) re-checks every
+    /// tracked key, even ones already cached: Plane's bulk listing can
+    /// silently skip a ticket's update under heavy churn, leaving it stuck on
+    /// stale data that incremental sync will never revisit. Fetching it
+    /// directly by key, like a missing ticket, is the only reliable fix.
     fn fetch_missing_tickets(&mut self) {
         let (Some(plane), Some(Ok(data))) = (self.plane.clone(), &self.plane_data) else {
             return;
         };
+        // Only commits to having swept once tracked tickets are actually
+        // loaded; an earlier call (before `self.tracked` is populated) would
+        // otherwise burn the one-shot flag on nothing.
+        let revalidate = !self.tracked_revalidated && !self.tracked.is_empty();
         let missing: Vec<String> = self
             .tracked
             .iter()
             .map(|t| t.key.clone())
-            .filter(|k| !data.tickets.iter().any(|t| &t.key == k) && !self.requested_keys.contains(k))
+            .filter(|k| (revalidate || !data.tickets.iter().any(|t| &t.key == k)) && !self.requested_keys.contains(k))
             .collect();
+        if revalidate {
+            self.tracked_revalidated = true;
+        }
         if missing.is_empty() {
             return;
         }
@@ -615,16 +675,18 @@ impl App {
         let cache = self.plane_cache.clone();
         let tx = self.tx.clone();
         tokio::spawn(async move {
-            let mut found = Vec::new();
+            // Stored and sent one by one: a revalidation sweep over a large
+            // tracked list can take a while (one request at a time, to stay
+            // under Plane's rate limit), and quitting partway through
+            // shouldn't throw away the tickets already re-checked.
             for key in missing {
                 if let Ok((t, _)) = plane.ticket_with_description(&key, &projects).await {
-                    found.push(t);
+                    if let Some(c) = &cache {
+                        let _ = c.store_tickets(std::slice::from_ref(&t));
+                    }
+                    let _ = tx.send(AppEvent::MoreTickets(vec![t]));
                 }
             }
-            if let Some(c) = cache {
-                let _ = c.store_tickets(&found);
-            }
-            let _ = tx.send(AppEvent::MoreTickets(found));
         });
     }
 
@@ -916,6 +978,7 @@ impl App {
                     Ok(Synced::Full(d)) => {
                         self.plane_data = Some(Ok(d));
                         self.requested_keys.clear();
+                        self.tracked_revalidated = false;
                     }
                     Ok(Synced::Changes(ch)) => {
                         if let Some(Ok(d)) = &mut self.plane_data {
@@ -2046,6 +2109,21 @@ mod tests {
         assert_eq!(base64(b"fo"), "Zm8=");
         assert_eq!(base64(b"foo"), "Zm9v");
         assert_eq!(base64("VIT-342 ✓".as_bytes()), "VklULTM0MiDinJM=");
+    }
+
+    #[test]
+    fn today_makes_up_the_average() {
+        // Two weeks, 2h short in all: this week needs 34h. On the last day,
+        // with 24h in, today takes all of what's left.
+        assert_eq!(today_for_avg(32.0, &[30.0, 32.0], 24.0, 4), 10.0);
+        // At the start of the week it's shared over four days.
+        assert_eq!(today_for_avg(32.0, &[30.0, 32.0], 0.0, 7), 8.5);
+        assert_eq!(today_for_avg(32.0, &[30.0, 32.0], 17.0, 5), 8.5);
+        // Ahead of target: a shorter day brings the average back down.
+        assert_eq!(today_for_avg(32.0, &[36.0], 24.0, 4), 4.0);
+        assert_eq!(today_for_avg(32.0, &[40.0], 30.0, 4), 0.0);
+        // Never more days than the week has left.
+        assert_eq!(today_for_avg(32.0, &[32.0], 0.0, 2), 16.0);
     }
 
     #[test]

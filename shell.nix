@@ -1,10 +1,10 @@
 {
   system ? builtins.currentSystem,
+  nixpkgs ? <nixpkgs>,
 }:
 
 let
-  sources = import ./npins;
-  pkgs = import sources.nixpkgs { inherit system; };
+  pkgs = import nixpkgs { inherit system; };
 in
 
 pkgs.mkShell {
