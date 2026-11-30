@@ -16,7 +16,7 @@ pub fn definitions() -> Value {
     json!([
         {
             "name": "get_hours",
-            "description": "Oli's registered hours for a date range (inclusive, at most 31 days). Returns entries with ids you can update or delete.",
+            "description": "The user's registered hours for a date range (inclusive, at most 31 days). Returns entries with ids you can update or delete.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "date_from": date, "date_to": date },
@@ -25,12 +25,12 @@ pub fn definitions() -> Value {
         },
         {
             "name": "known_targets",
-            "description": "Project / service / hour type combinations Oli booked on in the last 60 days, most used first, with their ids. Use these ids for new entries whenever one fits.",
+            "description": "Project / service / hour type combinations the user booked on in the last 60 days, most used first, with their ids. Use these ids for new entries whenever one fits.",
             "inputSchema": { "type": "object", "properties": {} },
         },
         {
             "name": "my_assignments",
-            "description": "Oli's planned assignments (in Dutch: opdrachten) overlapping a date range: what they're scheduled on, with planned vs spent hours and the ids to book on. New entries that match an assignment active on their date are linked to it automatically.",
+            "description": "The user's planned assignments (in Dutch: opdrachten) overlapping a date range: what they're scheduled on, with planned vs spent hours and the ids to book on. New entries that match an assignment active on their date are linked to it automatically.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "date_from": date, "date_to": date },
@@ -39,12 +39,12 @@ pub fn definitions() -> Value {
         },
         {
             "name": "find_tickets",
-            "description": "Search Oli's Plane tickets (work items) by key or words in the title, e.g. \"subit frontend\". Searches the locally synced tickets: the most recently updated ones plus any Oli has booked hours on. Defaults to open tickets assigned to Oli; an empty query lists them.",
+            "description": "Search the user's Plane tickets (work items) by key or words in the title, e.g. \"subit frontend\". Searches the locally synced tickets: the most recently updated ones plus any the user has booked hours on. Defaults to open tickets assigned to the user; an empty query lists them.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string" },
-                    "mine": { "type": "boolean", "description": "Only tickets assigned to Oli (default true)" },
+                    "mine": { "type": "boolean", "description": "Only tickets assigned to the user (default true)" },
                     "include_done": { "type": "boolean", "description": "Include completed/cancelled (default false)" },
                     "search_all": { "type": "boolean", "description": "Search every ticket in Plane (any state, anyone's, however old) instead of the synced ones; mine/include_done are ignored. Gives only key and title; use get_ticket for the rest. Needs a query." },
                 },
@@ -68,8 +68,8 @@ pub fn definitions() -> Value {
                     "key": { "type": "string", "description": "e.g. VIT-342" },
                     "title": { "type": "string", "description": "New title" },
                     "state": { "type": "string", "description": "State name in the ticket's project, e.g. \"In Progress\"" },
-                    "assign": { "type": "array", "items": { "type": "string" }, "description": "Member names to add; \"me\" is Oli" },
-                    "unassign": { "type": "array", "items": { "type": "string" }, "description": "Member names to remove; \"me\" is Oli" },
+                    "assign": { "type": "array", "items": { "type": "string" }, "description": "Member names to add; \"me\" is the user" },
+                    "unassign": { "type": "array", "items": { "type": "string" }, "description": "Member names to remove; \"me\" is the user" },
                     "priority": priority,
                     "cycle": cycle,
                     "add_modules": { "type": "array", "items": { "type": "string" }, "description": "Names of modules in the ticket's project to put it in" },
@@ -89,7 +89,7 @@ pub fn definitions() -> Value {
                     "parent": { "type": "string", "description": "Key of the ticket this is a sub-ticket of" },
                     "description": { "type": "string", "description": "Plain text; one paragraph per line" },
                     "state": { "type": "string", "description": "State name; the project's default if left out" },
-                    "assignees": { "type": "array", "items": { "type": "string" }, "description": "Member names; \"me\" is Oli" },
+                    "assignees": { "type": "array", "items": { "type": "string" }, "description": "Member names; \"me\" is the user" },
                     "priority": priority,
                     "cycle": cycle,
                     "add_modules": { "type": "array", "items": { "type": "string" }, "description": "Names of modules in the project to put it in" },
@@ -123,7 +123,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "find_mrs",
-            "description": "Oli's GitLab merge requests (authored, assigned or reviewing), most recently updated first. By default the open ones, as shown in the MRs pane; `state` also reaches merged and closed ones (up to 50 per role, fetched from GitLab). Words in the query must all appear in the reference, title or branch; an empty query lists them all. For an MR that isn't Oli's, use get_mr.",
+            "description": "The user's GitLab merge requests (authored, assigned or reviewing), most recently updated first. By default the open ones, as shown in the MRs pane; `state` also reaches merged and closed ones (up to 50 per role, fetched from GitLab). Words in the query must all appear in the reference, title or branch; an empty query lists them all. For an MR that isn't the user's, use get_mr.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -143,7 +143,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "update_mr",
-            "description": "Rename one of Oli's open GitLab merge requests right away (not a proposal). A draft stays a draft (\"Draft: \" is added if left out); this can't mark one ready.",
+            "description": "Rename one of the user's open GitLab merge requests right away (not a proposal). A draft stays a draft (\"Draft: \" is added if left out); this can't mark one ready.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -173,7 +173,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "propose",
-            "description": "Propose changes to Oli's hours. They're shown on the timeline as a draft; Oli applies or discards them. Replaces any earlier pending proposal. Moving an entry to another project/service/type is a delete plus a create.",
+            "description": "Propose changes to the user's hours. They're shown on the timeline as a draft; the user applies or discards them. Replaces any earlier pending proposal. Moving an entry to another project/service/type is a delete plus a create.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -204,7 +204,7 @@ pub fn definitions() -> Value {
         },
         {
             "name": "remember",
-            "description": "Append a rule to Oli's registration rules (rules.md) after they correct a convention. Keep it one general sentence.",
+            "description": "Append a rule to the user's registration rules (rules.md) after they correct a convention. Keep it one general sentence.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "rule": { "type": "string" } },
@@ -292,7 +292,7 @@ pub fn parse_proposal(
                             let a = assignments
                                 .iter()
                                 .find(|a| a.id == aid)
-                                .with_context(|| format!("{}: {aid} is not one of Oli's assignments", ctx()))?;
+                                .with_context(|| format!("{}: {aid} is not one of the user's assignments", ctx()))?;
                             if !a.covers(date) {
                                 bail!(
                                     "{}: assignment {aid} runs {} to {}, not on {date}",

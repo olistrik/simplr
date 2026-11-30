@@ -1,7 +1,7 @@
 # Hour registration rules
 
-These are Oli's conventions. Follow them unless told otherwise. New rules are
-appended at the bottom when Oli corrects a draft; later rules win.
+These are the user's conventions. Follow them unless told otherwise. New rules are
+appended at the bottom when the user corrects a draft; later rules win.
 
 ## Notes
 - Every note starts with a ticket key in brackets, e.g. `[VIT-342]` or `[ABL-525]`.
@@ -16,7 +16,7 @@ appended at the bottom when Oli corrects a draft; later rules win.
 - Days usually start between 08:00 and 09:30 and total about 8 hours.
 - Lunch is paid and booked as part of the work around it: fill straight through
   midday, extending whatever came before lunch. Never leave a lunch gap or
-  ask about lunch; Oli won't mention it.
+  ask about lunch; the user won't mention it.
 
 ## Where things go (project "Internal (non-billable) activities" unless noted)
 - Emails, Slack, system updates, filling in Simplicate: service "Administration", `[NT]`.

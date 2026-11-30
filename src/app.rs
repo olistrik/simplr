@@ -737,7 +737,7 @@ impl App {
             self.day.format("%a %Y-%m-%d"),
         );
         if let Some(total) = self.week_total(monday_of(self.day)) {
-            s += &format!("That week: {total:.2}h of Oli's {:.0}h target\n", self.week_hours());
+            s += &format!("That week: {total:.2}h of the user's {:.0}h target\n", self.week_hours());
         }
         if let Some(h) = self.selected_hour() {
             s += &format!("Selected entry: {}\n", tools::hour_json(h));
@@ -853,7 +853,7 @@ impl App {
     fn discard_proposal(&mut self) {
         if let Some(p) = self.proposal.take() {
             self.pending_notes
-                .push(format!("Oli discarded the proposal \"{}\".", p.summary));
+                .push(format!("The user discarded the proposal \"{}\".", p.summary));
             self.status = "Proposal discarded.".into();
         }
     }
@@ -984,7 +984,7 @@ impl App {
                         let title = self.proposal.take().map(|p| p.summary).unwrap_or_default();
                         self.status = format!("Applied: {summary}");
                         self.pending_notes
-                            .push(format!("Oli applied the proposal \"{title}\": {summary}."));
+                            .push(format!("The user applied the proposal \"{title}\": {summary}."));
                     }
                     Err(e) => {
                         // Part of it may have gone through; drop it and let the refetch show what stuck.
@@ -1016,7 +1016,7 @@ impl App {
                     Ok(()) => {
                         self.status = format!("Submitted {week}");
                         self.push(Role::Info, format!("Submitted {week} for approval."));
-                        self.pending_notes.push(format!("Oli submitted {week} for approval."));
+                        self.pending_notes.push(format!("The user submitted {week} for approval."));
                     }
                     Err(e) => self.push(Role::Error, format!("Submitting {week} failed: {e:#}")),
                 }
@@ -1192,7 +1192,7 @@ impl App {
                     let n = p.changes.len();
                     self.proposal = Some(p);
                     let mut msg =
-                        format!("Proposed {n} change(s); Oli sees them on the timeline and will apply or discard.");
+                        format!("Proposed {n} change(s); the user sees them on the timeline and will apply or discard.");
                     if !warnings.is_empty() {
                         msg += &format!("\nWarnings:\n{}", warnings.join("\n"));
                     }
