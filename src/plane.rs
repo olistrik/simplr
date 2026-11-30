@@ -81,6 +81,9 @@ pub struct Cycle {
     pub total: u64,
 }
 
+/// Characters of a ticket description `get_ticket` returns per call.
+const DESCRIPTION_PAGE: usize = 8000;
+
 impl Cycle {
     fn from(v: &Value) -> Self {
         let day = |k: &str| s(&v[k]).get(..10).unwrap_or("").to_string();
@@ -405,13 +408,18 @@ impl Plane {
     }
 
     /// One ticket by key, with its description (and cycle), as compact JSON for Claude.
-    pub async fn ticket(&self, key: &str, projects: &HashMap<String, Project>) -> Result<Value> {
-        let (t, mut desc) = self.ticket_with_description(key, projects).await?;
-        if desc.chars().count() > 2000 {
-            desc = desc.chars().take(2000).collect::<String>() + "...";
-        }
+    /// The description comes in pages of `DESCRIPTION_PAGE` characters from
+    /// `offset`; when more is left, `next_offset` says where to continue.
+    pub async fn ticket(&self, key: &str, projects: &HashMap<String, Project>, offset: usize) -> Result<Value> {
+        let (t, desc) = self.ticket_with_description(key, projects).await?;
+        let total = desc.chars().count();
+        let page: String = desc.chars().skip(offset).take(DESCRIPTION_PAGE).collect();
         let mut out = t.to_json();
-        out["description"] = json!(desc);
+        out["description"] = json!(page);
+        out["description_length"] = json!(total);
+        if offset + DESCRIPTION_PAGE < total {
+            out["next_offset"] = json!(offset + DESCRIPTION_PAGE);
+        }
         if !t.cycle_id.is_empty()
             && let Some(project) = project_by_name(projects, &t.project)
             && let Ok(cycles) = self.cycles(project).await

@@ -1283,8 +1283,9 @@ impl App {
                     let key = args["key"].as_str().unwrap_or("").to_string();
                     let plane = self.plane.clone().unwrap();
                     let projects = data.projects.clone();
+                    let offset = args["offset"].as_u64().unwrap_or(0) as usize;
                     tokio::spawn(async move {
-                        let _ = reply.send(plane.ticket(&key, &projects).await.map(|v| v.to_string()));
+                        let _ = reply.send(plane.ticket(&key, &projects, offset).await.map(|v| v.to_string()));
                     });
                 } else if name == "list_cycles" || name == "list_modules" {
                     let modules = name == "list_modules";

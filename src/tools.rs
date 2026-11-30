@@ -52,10 +52,13 @@ pub fn definitions() -> Value {
         },
         {
             "name": "get_ticket",
-            "description": "Any one Plane ticket by key (e.g. VIT-342), whatever its state or age: title, state, project and description.",
+            "description": "Any one Plane ticket by key (e.g. VIT-342), whatever its state or age: title, state, project and description. Long descriptions come in pages: if `next_offset` is in the result, call again with it as `offset` to read on.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "key": { "type": "string" } },
+                "properties": {
+                    "key": { "type": "string" },
+                    "offset": { "type": "integer", "description": "Character to continue the description from (default 0)" }
+                },
                 "required": ["key"],
             },
         },
